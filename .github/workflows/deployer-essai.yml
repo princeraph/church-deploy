@@ -1,0 +1,57 @@
+# Dépôt PUBLIC de déploiement (minutes GitHub Actions gratuites).
+# Ce dépôt ne contient AUCUN code ni donnée : chaque lancement va chercher le code dans
+# le dépôt privé princeraph/Church (lecture seule), déploie le site d'essai, puis jette tout.
+#
+# Secrets à créer dans CE dépôt (Settings → Secrets and variables → Actions) :
+#   CLOUDFLARE_API_TOKEN  jeton Cloudflare (Workers + D1, compte BARA)
+#   CHURCH_REPO_TOKEN     jeton GitHub « fine-grained » : dépôt princeraph/Church seulement,
+#                         permission Contents = Read-only
+name: Déployer le site d'essai
+
+on:
+  workflow_dispatch:
+    inputs:
+      branche:
+        description: "Branche du dépôt privé à déployer"
+        required: true
+        default: "claude/kind-brown-9qqi3f"
+
+concurrency:
+  group: deployer-essai
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer le code (dépôt privé)
+        uses: actions/checkout@v4
+        with:
+          repository: princeraph/Church
+          ref: ${{ inputs.branche }}
+          token: ${{ secrets.CHURCH_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installer
+        run: npm ci --no-fund --no-audit --loglevel=error
+
+      - name: Vérifier que c'est bien la configuration d'essai
+        run: grep -q 'name = "com-icc-montreal-essai"' wrangler.toml
+
+      - name: Déployer sur l'essai (jamais la production)
+        run: npx wrangler deploy --env essai
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ecd3590df259dd532acbbe518964e324
+
+      - name: Nettoyer
+        if: always()
+        run: rm -rf "$GITHUB_WORKSPACE"/* "$GITHUB_WORKSPACE"/.[!.]* || true
