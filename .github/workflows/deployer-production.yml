@@ -1,0 +1,61 @@
+# Dépôt PUBLIC de déploiement : AUCUN code ni donnée ici. Chaque lancement va chercher le code dans le
+# dépôt privé princeraph/Church (lecture seule), lance les tests, déploie la PRODUCTION, puis jette tout.
+# À lancer seulement avec l'accord de Joël. Mêmes secrets que deployer-essai.yml.
+# Retour arrière : docs/RETOUR-ARRIERE.md dans le dépôt privé.
+name: Déployer la production
+
+on:
+  workflow_dispatch:
+    inputs:
+      branche:
+        description: "Branche (ou étiquette) du dépôt privé à mettre en production"
+        required: true
+      confirmation:
+        description: "Écrire PRODUCTION pour confirmer"
+        required: true
+
+concurrency:
+  group: deployer-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Confirmation
+        run: test "${{ inputs.confirmation }}" = "PRODUCTION"
+
+      - name: Récupérer le code (dépôt privé)
+        uses: actions/checkout@v4
+        with:
+          repository: princeraph/Church
+          ref: ${{ inputs.branche }}
+          token: ${{ secrets.CHURCH_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installer
+        run: npm ci --no-fund --no-audit --loglevel=error
+
+      - name: Tests
+        run: npm test
+
+      - name: Vérifier la configuration de production
+        run: grep -q '^name = "com-icc-montreal"$' wrangler.toml
+
+      - name: Déployer la production
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ecd3590df259dd532acbbe518964e324
+
+      - name: Nettoyer
+        if: always()
+        run: rm -rf "$GITHUB_WORKSPACE"/* "$GITHUB_WORKSPACE"/.[!.]* || true
